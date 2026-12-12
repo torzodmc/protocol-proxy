@@ -8,6 +8,9 @@ import { FILTERED_C2S, FILTERED_S2C, type PacketEmission, type PacketMeta } from
 import { PacketScheduler } from './scheduler.js';
 import type { JournalWriter } from '../journal/writer.js';
 import type { RuleEngine } from '../rules/engine.js';
+import { WindowAudit } from '../audit/window-audit.js';
+import { WindowMutator } from '../mutator/window-mutator.js';
+import type { ClickOrigin } from '../audit/types.js';
 
 export type SessionState =
   | 'downstream_login'
@@ -33,6 +36,8 @@ type ClientWithInternalEnd = Client & { _end?: (reason?: string) => void };
 export class ProtocolSession {
   readonly id = newId();
   readonly clock: MonotonicClock = createMonotonicClock();
+  readonly audit: WindowAudit | null;
+  readonly mutator: WindowMutator | null;
   state: SessionState = 'downstream_login';
   upstream: Client | null = null;
 
@@ -59,6 +64,27 @@ export class ProtocolSession {
     this.scheduler = new PacketScheduler(config.proxy.limits.packetQueue, (direction, emission) =>
       this.writeEmission(direction, emission),
     );
+
+    this.audit = config.audit.enabled
+      ? new WindowAudit({
+          version: config.proxy.minecraft.version,
+          pendingClickTimeoutMs: config.audit.pendingClickTimeoutMs,
+          ackWindowMs: config.audit.ackWindowMs,
+          ghostDetection: config.audit.ghostDetection,
+          history: config.audit.snapshotHistory,
+        })
+      : null;
+    this.mutator = this.audit ? new WindowMutator({ version: config.proxy.minecraft.version, audit: this.audit }) : null;
+    if (this.audit) {
+      this.audit.on('click:pending', (event) => this.journal?.audit('click_pending', event));
+      this.audit.on('click:confirmed', (event) => this.journal?.audit('click_confirmed', event));
+      this.audit.on('click:corrected', (event) => this.journal?.audit('click_corrected', event));
+      this.audit.on('click:unacknowledged', (event) => this.journal?.audit('click_unacknowledged', event));
+      this.audit.on('click:rejected', (event) => this.journal?.audit('click_rejected', event));
+      this.audit.on('inventory:resync', (event) => this.journal?.audit('inventory_resync', event));
+      this.audit.on('ghost:detected', (event) => this.journal?.audit('ghost_detected', event));
+      this.audit.on('inventory:divergence', (event) => this.journal?.audit('inventory_divergence', event));
+    }
 
     downstream.on('packet', (data, meta) => this.handleDownstreamPacket(data, meta));
     downstream.once('end', (reason) => this.close(`downstream: ${reason || 'closed'}`));
@@ -132,8 +158,10 @@ export class ProtocolSession {
 
     this.state = 'closed';
     this.logger.debug({ reason }, 'protocol session closed');
+    const auditReport = this.audit?.getReport();
+    this.audit?.dispose();
     this.closePromise = (async () => {
-      await this.journal?.close(reason, { packets: this.sequence });
+      await this.journal?.close(reason, { packets: this.sequence, audit: auditReport });
       this.hooks.onClose?.(this, reason);
     })();
   }
@@ -198,6 +226,10 @@ export class ProtocolSession {
     const seq = ++this.sequence;
     this.hooks.onInbound?.(this, { seq, direction, meta, data });
     this.journal?.packet({ seq, direction, state: String(meta.state), name: meta.name, data });
+    if (this.audit) {
+      if (direction === 'c2s') this.audit.handleClientPacket(meta.name, data, 'client');
+      else this.audit.handleServerPacket(meta.name, data);
+    }
     let emissions: PacketEmission[];
     const engine = this.getEngine?.() ?? null;
     if (engine && this.attachedEngine !== engine) {
@@ -223,6 +255,19 @@ export class ProtocolSession {
           version: this.config.proxy.minecraft.version,
           data,
           origin: 'network',
+          audit: this.audit
+            ? {
+                pendingClicks: this.audit.getPendingClicks().length,
+                ghostItems: this.audit.getGhostItems().length,
+                currentWindow: this.audit.getCurrentWindow()?.windowId ?? 0,
+              }
+            : undefined,
+          mutator: this.mutator
+            ? {
+                reissue: (click) => this.mutator!.reissue(click),
+                resyncProbe: () => this.mutator!.resyncProbe(),
+              }
+            : undefined,
         });
         if (result.dropped) {
           this.journal?.marker('rule_drop', { seq, packet: meta.name, direction });
@@ -264,6 +309,9 @@ export class ProtocolSession {
         origin: emission.origin,
         ruleTrace: emission.ruleTrace,
       });
+      const clickOrigin: ClickOrigin =
+        emission.origin === 'mutator' ? 'mutator' : emission.copyIndex ? 'raw_duplicate' : target === 'c2s' ? 'client' : 'rule';
+      this.audit?.handleForwarded(target, emission.name, emission.data, clickOrigin);
     } catch (error) {
       throw new ProxyError(ErrorCode.PacketEncode, `Failed to forward ${emission.name}`, {
         cause: error,

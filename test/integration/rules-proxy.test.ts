@@ -40,7 +40,7 @@ describe('rules through a live protocol proxy', () => {
   let dir: string;
 
   beforeEach(async () => {
-    upstream = await createFixtureUpstream();
+    upstream = await createFixtureUpstream('1.21.11', { withStone: true });
     dir = mkdtempSync(join(tmpdir(), 'pp-rules-'));
   });
 
@@ -85,6 +85,39 @@ describe('rules through a live protocol proxy', () => {
     const clicks = upstream.packets.filter((packet) => packet.name === 'window_click');
     expect(clicks[0]?.data).toEqual(clicks[1]?.data);
     expect(upstream.packets.filter((packet) => packet.name === 'custom_payload')).toHaveLength(1);
+  });
+
+  it('reissues a mutated duplicate with rebuilt predictions', async () => {
+    const port = await startProxy(`schemaVersion: 1
+rules:
+  - id: mutate-click
+    match:
+      direction: c2s
+      packet: window_click
+      click: { mode: 0, button: 0 }
+    actions:
+      - type: duplicate
+        count: 1
+        mode: mutate
+        resyncAfter: false
+`);
+    const fixture = await createFixtureClient({ port });
+    client = fixture.client;
+
+    client.write('window_click', {
+      windowId: 0,
+      stateId: 0,
+      slot: 36,
+      mouseButton: 0,
+      mode: 0,
+      changedSlots: [{ location: 36, item: null }],
+      cursorItem: { itemId: 1, itemCount: 16, components: [], removeComponents: [] },
+    });
+    await waitFor(() => upstream.packets.filter((packet) => packet.name === 'window_click').length === 2);
+    const clicks = upstream.packets.filter((packet) => packet.name === 'window_click');
+    expect(clicks[0]?.data.changedSlots[0].item == null).toBe(true);
+    expect(clicks[1]?.data.changedSlots[0].item.itemId).toBe(1);
+    expect(clicks[1]?.data.cursorItem == null).toBe(true);
   });
 
   it('hot-reloads rules without restarting the proxy', async () => {

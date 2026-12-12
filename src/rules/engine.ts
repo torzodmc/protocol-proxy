@@ -8,6 +8,10 @@ export interface EnginePacketContext extends MatchContext {
   sessionId: string;
   seq: number;
   origin: PacketOrigin;
+  mutator?: {
+    reissue: (data: unknown) => { name: string; data: Record<string, unknown> } | null;
+    resyncProbe?: () => { name: string; data: Record<string, unknown> } | null;
+  } | undefined;
 }
 
 export interface EngineResult {
@@ -180,12 +184,41 @@ export class RuleEngine {
           case 'duplicate': {
             const allowed = this.options.allowUnsafeDuplicates ? action.count : Math.min(action.count, this.options.maxDuplicates ?? 1);
             for (let index = 1; index <= allowed; index += 1) {
-              emissions.push({
-                ...current,
-                dueAt: current.dueAt + index * action.gapMs,
-                copyIndex: index,
-                origin: 'rule',
-              });
+              if (action.mode === 'mutate') {
+                const rebuilt = context.mutator?.reissue(current.data);
+                if (!rebuilt) {
+                  this.options.logger.warn({ ruleId: rule.id }, 'mutate_copy_skipped');
+                  continue;
+                }
+                emissions.push({
+                  ...current,
+                  data: rebuilt.data,
+                  dueAt: current.dueAt + index * action.gapMs,
+                  fromSeq: undefined,
+                  copyIndex: index,
+                  origin: 'mutator',
+                });
+              } else {
+                emissions.push({
+                  ...current,
+                  dueAt: current.dueAt + index * action.gapMs,
+                  copyIndex: index,
+                  origin: 'rule',
+                });
+              }
+            }
+            if (action.resyncAfter ?? action.mode === 'mutate') {
+              const probe = context.mutator?.resyncProbe?.();
+              if (probe) {
+                emissions.push({
+                  name: probe.name,
+                  data: probe.data,
+                  dueAt: current.dueAt + allowed * action.gapMs + 1,
+                  origin: 'mutator',
+                  direction: 'c2s',
+                  ruleTrace: [{ ruleId: rule.id, action: 'resyncAfter' }],
+                });
+              }
             }
             break;
           }

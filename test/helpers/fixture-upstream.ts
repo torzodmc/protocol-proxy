@@ -16,7 +16,10 @@ export interface FixtureUpstream {
   close: () => Promise<void>;
 }
 
-export async function createFixtureUpstream(version = '1.21.11'): Promise<FixtureUpstream> {
+export async function createFixtureUpstream(
+  version = '1.21.11',
+  options: { withStone?: boolean } = {},
+): Promise<FixtureUpstream> {
   const data = getMinecraftData(version);
   const packets: CapturedPacket[] = [];
   const clients = new Set<ServerClient>();
@@ -56,6 +59,18 @@ export async function createFixtureUpstream(version = '1.21.11'): Promise<Fixtur
       isFlat: false,
     });
     client.write('position', { x: 0, y: 64, z: 0, yaw: 0, pitch: 0, flags: 0, teleportId: 1 });
+    const items: any[] = Array.from({ length: 46 }, () => ({ itemCount: 0 }));
+    if (options.withStone) {
+      items[36] = {
+        itemId: 1,
+        itemCount: 16,
+        addedComponentCount: 0,
+        removedComponentCount: 0,
+        components: [],
+        removeComponents: [],
+      };
+    }
+    client.write('window_items', { windowId: 0, stateId: 0, items, carriedItem: { itemCount: 0 } });
   });
 
   await once(server, 'listening');

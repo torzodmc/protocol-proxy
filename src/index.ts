@@ -34,3 +34,8 @@ export { RulesWatcher } from './rules/watcher.js';
 export { matchesRule, matchesWhere, getPath, normalizeClick } from './rules/matcher.js';
 export { ruleFileSchema, ruleSchema, ruleActionSchema } from './rules/schema.js';
 export type { Rule, RuleMatch, RuleAction } from './rules/schema.js';
+export { WindowAudit } from './audit/window-audit.js';
+export { createWindowAdapter, normalizeClick as normalizeWindowClick } from './audit/version-adapter.js';
+export { WindowMutator } from './mutator/window-mutator.js';
+export type { ClickOptions, PacketEnvelope, ClickPrediction } from './mutator/window-mutator.js';
+export type { WindowState, PendingClick, GhostItem, AuditReport, NormalizedClick } from './audit/types.js';
