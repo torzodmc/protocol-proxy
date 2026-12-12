@@ -1,6 +1,6 @@
 # protocol-proxy — Implementation Plan
 
-> Status: **DRAFT FOR REVIEW** (research pass in progress; protocol-specific facts marked `[verify]`)
+> Status: **IMPLEMENTED (v0.1 core complete; real-Paper acceptance passing)**
 > Target repository: `github.com/torzodmc/protocol-proxy`
 > License: MIT
 > Document version: 1.0

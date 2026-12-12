@@ -1,0 +1,24 @@
+schemaVersion: 1
+rules:
+  - id: delay-brand
+    description: Delay custom payload packets by 100ms
+    match:
+      direction: c2s
+      packet: custom_payload
+    actions:
+      - type: delay
+        ms: 100
+
+  - id: duplicate-left-click
+    description: Raw duplicate of ordinary inventory left-clicks (fault injection)
+    match:
+      direction: c2s
+      packet: window_click
+      click:
+        mode: 0
+        button: 0
+    actions:
+      - type: duplicate
+        count: 1
+        mode: raw
+        gapMs: 5

@@ -1,0 +1,11 @@
+node_modules
+dist
+coverage
+.git
+.paper-test
+journals
+.auth
+*.log
+test
+docs
+PLAN.md

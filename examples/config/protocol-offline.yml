@@ -1,0 +1,31 @@
+schemaVersion: 1
+proxy:
+  mode: protocol
+  listen:
+    host: 127.0.0.1
+    port: 25566
+    onlineMode: false
+  upstream:
+    host: 127.0.0.1
+    port: 25565
+  minecraft:
+    version: 1.21.11
+  auth:
+    upstream: offline
+    username: ProxyBot
+rules:
+  files:
+    - examples/rules/delay-and-duplicate-click.yml
+  watch: true
+journal:
+  enabled: true
+  dir: ./journals
+audit:
+  enabled: true
+metrics:
+  enabled: true
+  host: 127.0.0.1
+  port: 9091
+logging:
+  level: info
+  format: auto

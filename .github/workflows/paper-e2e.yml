@@ -1,0 +1,45 @@
+name: paper-e2e
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    types: [labeled]
+  workflow_dispatch:
+  schedule:
+    - cron: '0 4 * * 1'
+
+permissions:
+  contents: read
+
+jobs:
+  paper:
+    if: github.event_name != 'pull_request' || github.event.label.name == 'e2e'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - uses: actions/cache@v6
+        with:
+          path: .paper-test/cache
+          key: paper-${{ runner.os }}-1.21.11-132
+      - name: Paper-backed proxy acceptance
+        run: node scripts/paper-test.mjs --accept-eula --version 1.21.11 --build 132 --port 0 --run "npm run test:e2e:paper"
+      - name: Upload logs
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: paper-logs
+          path: |
+            .paper-test/server/server.log
+            journals/**
+          retention-days: 7

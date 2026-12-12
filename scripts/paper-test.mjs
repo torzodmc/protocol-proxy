@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { createWriteStream, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { createWriteStream, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { resolve, join } from 'node:path';
 import { createServer } from 'node:net';
 
@@ -73,7 +73,7 @@ function writeConfig(serverDir, port, acceptEula) {
   );
 }
 
-async function startPaper(args, jarPath, serverDir, port) {
+async function startPaper(args, jarPath, serverDir) {
   const logPath = join(serverDir, 'server.log');
   const log = createWriteStream(logPath, { flags: 'a' });
   const child = spawn(args.java, ['-Xms1G', '-Xmx2G', '-jar', jarPath, '--nogui'], {
@@ -138,7 +138,7 @@ async function main() {
   const port = args.port === '0' ? await freePort() : Number(args.port);
   const jarPath = await ensureJar(args, workDir);
   writeConfig(serverDir, port, args.acceptEula);
-  const { child, log } = await startPaper(args, jarPath, serverDir, port);
+  const { child, log } = await startPaper(args, jarPath, serverDir);
   console.log(`Paper is ready on 127.0.0.1:${port}`);
   try {
     await runCommand(args.run ?? 'npm run test:e2e:paper', port);

@@ -1,0 +1,26 @@
+# Contributor convenience only. The maintainer's primary test path is scripts/paper-test.mjs.
+services:
+  paper:
+    image: itzg/minecraft-server:java21
+    environment:
+      EULA: "TRUE"
+      TYPE: "PAPER"
+      VERSION: "1.21.11"
+      ONLINE_MODE: "FALSE"
+      ENFORCE_SECURE_PROFILE: "false"
+      MEMORY: "2G"
+    ports:
+      - "25565:25565"
+    volumes:
+      - paper-data:/data
+
+  proxy:
+    build: .
+    command: ["node", "dist/cli.js", "start", "--listen", "0.0.0.0:25566", "--upstream", "paper:25565", "--version", "1.21.11"]
+    ports:
+      - "25566:25566"
+    depends_on:
+      - paper
+
+volumes:
+  paper-data:
