@@ -7,6 +7,7 @@ import type { ProxyConfig, Direction } from '../config/schema.js';
 import { FILTERED_C2S, FILTERED_S2C, type PacketEmission, type PacketMeta } from './packets.js';
 import { PacketScheduler } from './scheduler.js';
 import type { JournalWriter } from '../journal/writer.js';
+import type { RuleEngine } from '../rules/engine.js';
 
 export type SessionState =
   | 'downstream_login'
@@ -44,12 +45,15 @@ export class ProtocolSession {
   private sequence = 0;
   private journal: JournalWriter | null = null;
   private closePromise: Promise<void> | null = null;
+  private attachedEngine: RuleEngine | null = null;
+  private closeTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(
     readonly downstream: ServerClient,
     private readonly config: ProxyConfig,
     logger: Logger,
     private readonly hooks: SessionHooks = {},
+    private readonly getEngine?: () => RuleEngine | null,
   ) {
     this.logger = logger.child({ sessionId: this.id });
     this.scheduler = new PacketScheduler(config.proxy.limits.packetQueue, (direction, emission) =>
@@ -111,6 +115,8 @@ export class ProtocolSession {
   close(reason: string): void {
     if (this.state === 'closed') return;
     this.state = 'closing';
+    this.attachedEngine?.detachSession(this.id);
+    if (this.closeTimer) clearTimeout(this.closeTimer);
     this.scheduler.close();
     this.c2sBuffer.length = 0;
     this.reconfigureQueue = [];
@@ -192,14 +198,45 @@ export class ProtocolSession {
     const seq = ++this.sequence;
     this.hooks.onInbound?.(this, { seq, direction, meta, data });
     this.journal?.packet({ seq, direction, state: String(meta.state), name: meta.name, data });
-    const emission: PacketEmission = {
-      name: meta.name,
-      data,
-      dueAt: Date.now(),
-      origin: 'network',
-    };
+    let emissions: PacketEmission[];
+    const engine = this.getEngine?.() ?? null;
+    if (engine && this.attachedEngine !== engine) {
+      this.attachedEngine?.detachSession(this.id);
+      engine.attachSession(this.id, (target, delayedEmissions) => {
+        try {
+          this.scheduler.enqueue(target, delayedEmissions);
+        } catch (error) {
+          this.close(errorMessage(error));
+        }
+      });
+      this.attachedEngine = engine;
+    }
+
     try {
-      this.scheduler.enqueue(direction, [emission]);
+      if (engine) {
+        const result = engine.apply({
+          sessionId: this.id,
+          seq,
+          direction,
+          name: meta.name,
+          state: String(meta.state),
+          version: this.config.proxy.minecraft.version,
+          data,
+          origin: 'network',
+        });
+        if (result.dropped) {
+          this.journal?.marker('rule_drop', { seq, packet: meta.name, direction });
+          return;
+        }
+        emissions = result.emissions;
+        if (result.close) {
+          const close = result.close;
+          this.closeTimer = setTimeout(() => this.close(close.reason), close.delayMs);
+        }
+      } else {
+        emissions = [{ name: meta.name, data, dueAt: Date.now(), origin: 'network', fromSeq: seq }];
+      }
+      this.scheduler.enqueue(direction, emissions);
     } catch (error) {
       this.close(errorMessage(error));
     }
@@ -207,8 +244,9 @@ export class ProtocolSession {
 
   private writeEmission(direction: Direction, emission: PacketEmission): void {
     if (this.state === 'closed') return;
+    const target = emission.direction ?? direction;
     try {
-      if (direction === 'c2s') {
+      if (target === 'c2s') {
         if (!this.upstream || this.upstream.ended) return;
         this.upstream.write(emission.name, emission.data);
       } else {
@@ -216,9 +254,9 @@ export class ProtocolSession {
         this.downstream.write(emission.name, emission.data);
         if (emission.name === 'kick_disconnect') this.downstreamKickForwarded = true;
       }
-      this.hooks.onForward?.(this, emission, direction);
+      this.hooks.onForward?.(this, emission, target);
       this.journal?.forward({
-        direction,
+        direction: target,
         name: emission.name,
         data: emission.data,
         fromSeq: emission.fromSeq,

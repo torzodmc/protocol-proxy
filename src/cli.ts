@@ -8,6 +8,7 @@ import { runVersions } from './cli/commands/versions.js';
 import { runInit } from './cli/commands/init.js';
 import { runDoctor } from './cli/commands/doctor.js';
 import { runJournalInspect } from './cli/commands/journal.js';
+import { runRulesValidate, runRulesTest } from './cli/commands/rules.js';
 
 export function createProgram(): Command {
   const program = new Command();
@@ -66,6 +67,19 @@ export function createProgram(): Command {
     .option('--timeline', 'print all records')
     .option('--json', 'machine-readable output')
     .action(runJournalInspect);
+
+  const rules = program.command('rules').description('Validate and test packet rules');
+  rules
+    .command('validate <paths...>')
+    .description('Validate rule files/globs')
+    .option('--json', 'machine-readable output')
+    .action(runRulesValidate);
+  rules
+    .command('test <paths...>')
+    .description('Dry-run rules against a recorded journal')
+    .requiredOption('--journal <file>', 'journal to test against')
+    .option('--json', 'machine-readable output')
+    .action(runRulesTest);
 
   return program;
 }

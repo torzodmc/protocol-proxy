@@ -6,6 +6,10 @@ import { errorMessage } from '../core/errors.js';
 import { ProtocolSession, type SessionHooks } from './session.js';
 import { JournalWriter } from '../journal/writer.js';
 import { getVersionInfo } from '../protocol/versions.js';
+import { RuleEngine } from '../rules/engine.js';
+import { loadRuleFiles } from '../rules/load.js';
+import { RulesWatcher } from '../rules/watcher.js';
+import type { Rule } from '../rules/schema.js';
 
 export interface ProtocolProxyOptions {
   config: ProxyConfig;
@@ -19,6 +23,8 @@ export class ProtocolProxy {
   private readonly sessionHooks: SessionHooks | undefined;
   private server: Server | null = null;
   private readonly sessions = new Map<ServerClient, ProtocolSession>();
+  private engine: RuleEngine | null = null;
+  private rulesWatcher: RulesWatcher | null = null;
 
   constructor(options: ProtocolProxyOptions) {
     this.config = options.config;
@@ -28,6 +34,7 @@ export class ProtocolProxy {
 
   async start(): Promise<AddressInfo> {
     if (this.server) throw new Error('Protocol proxy already started');
+    this.reloadRules();
     const listen = this.config.proxy.listen;
     const server = mc.createServer({
       version: this.config.proxy.minecraft.version,
@@ -59,7 +66,35 @@ export class ProtocolProxy {
     const address = this.address();
     if (!address) throw new Error('Protocol listener did not expose an address');
     this.logger.info({ address }, 'protocol proxy listening');
+
+    if (this.config.rules.watch && this.config.rules.files.length > 0) {
+      this.rulesWatcher = new RulesWatcher({
+        patterns: this.config.rules.files,
+        debounceMs: this.config.rules.debounceMs,
+        logger: this.logger,
+        onReload: (rules) => {
+          this.engine = this.createEngine(rules);
+        },
+      });
+      this.rulesWatcher.start();
+    }
     return address;
+  }
+
+  reloadRules(): void {
+    const loaded = loadRuleFiles(this.config.rules.files);
+    this.engine = this.createEngine(loaded.rules);
+    this.logger.info({ rules: loaded.rules.length, files: loaded.files }, 'rules loaded');
+  }
+
+  private createEngine(rules: Rule[]): RuleEngine {
+    return new RuleEngine(rules, {
+      version: this.config.proxy.minecraft.version,
+      maxDelayMs: this.config.proxy.limits.maxDelayMs,
+      maxDuplicates: this.config.proxy.limits.maxDuplicates,
+      allowUnsafeDuplicates: this.config.proxy.limits.allowUnsafeDuplicates,
+      logger: this.logger,
+    });
   }
 
   address(): AddressInfo | null {
@@ -74,6 +109,8 @@ export class ProtocolProxy {
   }
 
   async stop(): Promise<void> {
+    this.rulesWatcher?.close();
+    this.rulesWatcher = null;
     const sessions = [...this.sessions.values()];
     for (const session of sessions) session.close('proxy_shutdown');
     await Promise.all(sessions.map((session) => session.waitClosed()));
@@ -93,13 +130,19 @@ export class ProtocolProxy {
       client.end('protocol-proxy: maximum sessions reached');
       return;
     }
-    const session = new ProtocolSession(client, this.config, this.logger, {
-      ...this.sessionHooks,
-      onClose: (closed, reason) => {
-        this.sessions.delete(client);
-        this.sessionHooks?.onClose?.(closed, reason);
+    const session = new ProtocolSession(
+      client,
+      this.config,
+      this.logger,
+      {
+        ...this.sessionHooks,
+        onClose: (closed, reason) => {
+          this.sessions.delete(client);
+          this.sessionHooks?.onClose?.(closed, reason);
+        },
       },
-    });
+      () => this.engine,
+    );
     this.sessions.set(client, session);
     this.logger.debug({ username: client.username }, 'downstream login');
 

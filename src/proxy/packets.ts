@@ -32,6 +32,7 @@ export interface PacketEmission {
   name: string;
   data: unknown;
   dueAt: number;
+  direction?: Direction | undefined;
   fromSeq?: number | undefined;
   copyIndex?: number | undefined;
   origin: PacketOrigin;
