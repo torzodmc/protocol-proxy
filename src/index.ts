@@ -39,3 +39,6 @@ export { createWindowAdapter, normalizeClick as normalizeWindowClick } from './a
 export { WindowMutator } from './mutator/window-mutator.js';
 export type { ClickOptions, PacketEnvelope, ClickPrediction } from './mutator/window-mutator.js';
 export type { WindowState, PendingClick, GhostItem, AuditReport, NormalizedClick } from './audit/types.js';
+export { buildReplayPlan, assertReplayVersion } from './replay/plan.js';
+export { replayC2S, replayS2C } from './replay/replay.js';
+export type { ReplayReport, ReplayOptions } from './replay/replay.js';

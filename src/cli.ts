@@ -9,6 +9,7 @@ import { runInit } from './cli/commands/init.js';
 import { runDoctor } from './cli/commands/doctor.js';
 import { runJournalInspect } from './cli/commands/journal.js';
 import { runRulesValidate, runRulesTest } from './cli/commands/rules.js';
+import { runReplay } from './cli/commands/replay.js';
 
 export function createProgram(): Command {
   const program = new Command();
@@ -58,6 +59,25 @@ export function createProgram(): Command {
     .option('-c, --config <file>', 'config file to validate')
     .option('--json', 'machine-readable output')
     .action(runDoctor);
+
+  program
+    .command('replay <journal>')
+    .description('Replay a recorded journal')
+    .option('--to <host:port>', 'upstream target for c2s replay')
+    .option('--listen <host:port>', 'local listener for s2c replay')
+    .option('--direction <direction>', 'c2s or s2c', 'c2s')
+    .option('--speed <number>', 'timing multiplier')
+    .option('--no-timing', 'ignore recorded timestamps')
+    .option('--packet <glob>', 'packet name filter (repeatable)', (value, previous: string[] = []) => [...previous, value])
+    .option('--from <seconds>', 'start time in seconds')
+    .option('--to-time <seconds>', 'end time in seconds')
+    .option('--username <name>', 'offline replay username')
+    .option('--version <version>', 'override journal version (must match)')
+    .option('--remutate-clicks', 'rebuild clicks through the window mutator')
+    .option('--strict', 'abort on the first failed packet')
+    .option('--dry-run', 'print the replay plan without connecting')
+    .option('--json', 'machine-readable output')
+    .action(runReplay);
 
   const journal = program.command('journal').description('Inspect recorded journals');
   journal
