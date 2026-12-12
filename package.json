@@ -1,0 +1,87 @@
+{
+  "name": "@torzodmc/protocol-proxy",
+  "version": "0.1.0",
+  "description": "Record, replay, delay, and de-duplicate Minecraft Java packets between a vanilla client and a Paper server.",
+  "license": "MIT",
+  "author": "torzodmc",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./cli": "./dist/cli.js"
+  },
+  "bin": {
+    "protocol-proxy": "./dist/cli.js"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "sideEffects": false,
+  "scripts": {
+    "dev": "tsx src/cli.ts",
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:coverage": "vitest run --coverage",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "smoke": "node dist/cli.js --help",
+    "prepublishOnly": "npm run lint && npm run typecheck && npm test && npm run build"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/torzodmc/protocol-proxy.git"
+  },
+  "homepage": "https://github.com/torzodmc/protocol-proxy#readme",
+  "bugs": {
+    "url": "https://github.com/torzodmc/protocol-proxy/issues"
+  },
+  "keywords": [
+    "minecraft",
+    "minecraft-protocol",
+    "proxy",
+    "paper",
+    "record-replay",
+    "mineflayer",
+    "typescript",
+    "testing"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "dependencies": {
+    "commander": "^15.1.0",
+    "minecraft-data": "^3.119.0",
+    "minecraft-protocol": "^1.68.0",
+    "picomatch": "^4.0.7",
+    "pino": "^10.4.0",
+    "pino-pretty": "^13.2.0",
+    "protodef": "^1.19.0",
+    "semver": "^7.8.6",
+    "yaml": "^2.9.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@types/node": "^26.6.12",
+    "@types/semver": "^7.8.0",
+    "@vitest/coverage-v8": "^5.1.2",
+    "eslint": "^10.17.0",
+    "prettier": "^3.10.2",
+    "tsx": "^4.23.15",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.75.0",
+    "vitest": "^5.1.2"
+  }
+}

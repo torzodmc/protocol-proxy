@@ -1,0 +1,76 @@
+#!/usr/bin/env node
+import { Command } from 'commander';
+import { pathToFileURL } from 'node:url';
+import { exitCodeForError } from './core/errors.js';
+import { PROXY_VERSION } from './core/version.js';
+import { runStart } from './cli/commands/start.js';
+import { runVersions } from './cli/commands/versions.js';
+import { runInit } from './cli/commands/init.js';
+import { runDoctor } from './cli/commands/doctor.js';
+
+export function createProgram(): Command {
+  const program = new Command();
+  program
+    .name('protocol-proxy')
+    .description('Record, replay, delay, and rewrite Minecraft Java packets.')
+    .version(PROXY_VERSION);
+
+  program
+    .command('start')
+    .description('Start the proxy')
+    .option('-c, --config <file>', 'YAML/JSON config file')
+    .option('--mode <mode>', 'protocol or transparent')
+    .option('--listen <host:port>', 'listen endpoint')
+    .option('--upstream <host:port>', 'upstream endpoint')
+    .option('--version <version>', 'Minecraft version')
+    .option('--rules <glob>', 'rules file/glob (repeatable)', (value, previous: string[] = []) => [...previous, value])
+    .option('--journal <dir>', 'enable journaling to directory')
+    .option('--no-journal', 'disable journaling')
+    .option('--latency <ms>', 'transparent latency')
+    .option('--jitter <ms>', 'transparent jitter')
+    .option('--bandwidth <kbps>', 'transparent bandwidth cap')
+    .option('--auth <mode>', 'offline, microsoft, or token')
+    .option('--log-level <level>', 'log level')
+    .option('--log-format <format>', 'auto, json, or pretty')
+    .option('--json', 'machine-readable output')
+    .action(runStart);
+
+  program
+    .command('versions')
+    .description('List supported Minecraft versions')
+    .option('--json', 'machine-readable output')
+    .action(runVersions);
+
+  program
+    .command('init')
+    .description('Write an example config and rule file')
+    .option('--force', 'overwrite existing files')
+    .action((options: { force?: boolean }) => {
+      const files = runInit(options);
+      for (const file of files) process.stdout.write(`wrote ${file}\n`);
+    });
+
+  program
+    .command('doctor')
+    .description('Check local environment and configuration')
+    .option('-c, --config <file>', 'config file to validate')
+    .option('--json', 'machine-readable output')
+    .action(runDoctor);
+
+  return program;
+}
+
+export async function runCli(argv: string[] = process.argv): Promise<void> {
+  await createProgram().parseAsync(argv);
+}
+
+const isEntrypoint =
+  process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href;
+
+if (isEntrypoint) {
+  runCli().catch((error: unknown) => {
+    const message = error instanceof Error ? error.message : String(error);
+    process.stderr.write(`protocol-proxy: ${message}\n`);
+    process.exitCode = exitCodeForError(error);
+  });
+}

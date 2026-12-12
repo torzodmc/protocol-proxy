@@ -1,0 +1,16 @@
+node_modules/
+dist/
+coverage/
+*.log
+.env
+.env.*
+!.env.example
+journals/
+recordings/
+.auth/
+.paper-test/
+.cache/
+*.mcjournal.jsonl
+*.mcjournal.jsonl.gz
+.DS_Store
+Thumbs.db
