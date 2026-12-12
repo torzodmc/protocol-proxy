@@ -5,6 +5,10 @@ export interface MetricsSnapshot {
   totalSessions: number;
   bytesC2S: number;
   bytesS2C: number;
+  packetsC2S: number;
+  packetsS2C: number;
+  forwards: number;
+  drops: number;
   errors: number;
 }
 
@@ -13,6 +17,10 @@ export class MetricsRegistry {
   private totalSessions = 0;
   private bytesC2S = 0;
   private bytesS2C = 0;
+  private packetsC2S = 0;
+  private packetsS2C = 0;
+  private forwards = 0;
+  private drops = 0;
   private errors = 0;
 
   sessionStarted(): void {
@@ -29,6 +37,19 @@ export class MetricsRegistry {
     else this.bytesS2C += bytes;
   }
 
+  packet(direction: Direction): void {
+    if (direction === 'c2s') this.packetsC2S += 1;
+    else this.packetsS2C += 1;
+  }
+
+  forward(): void {
+    this.forwards += 1;
+  }
+
+  drop(): void {
+    this.drops += 1;
+  }
+
   error(): void {
     this.errors += 1;
   }
@@ -39,6 +60,10 @@ export class MetricsRegistry {
       totalSessions: this.totalSessions,
       bytesC2S: this.bytesC2S,
       bytesS2C: this.bytesS2C,
+      packetsC2S: this.packetsC2S,
+      packetsS2C: this.packetsS2C,
+      forwards: this.forwards,
+      drops: this.drops,
       errors: this.errors,
     };
   }

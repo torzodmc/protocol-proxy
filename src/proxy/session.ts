@@ -11,6 +11,8 @@ import type { RuleEngine } from '../rules/engine.js';
 import { WindowAudit } from '../audit/window-audit.js';
 import { WindowMutator } from '../mutator/window-mutator.js';
 import type { ClickOrigin } from '../audit/types.js';
+import type { PluginManager } from '../plugins/manager.js';
+import type { MetricsRegistry } from '../core/metrics.js';
 
 export type SessionState =
   | 'downstream_login'
@@ -59,6 +61,8 @@ export class ProtocolSession {
     logger: Logger,
     private readonly hooks: SessionHooks = {},
     private readonly getEngine?: () => RuleEngine | null,
+    private readonly plugins?: PluginManager,
+    private readonly metrics?: MetricsRegistry,
   ) {
     this.logger = logger.child({ sessionId: this.id });
     this.scheduler = new PacketScheduler(config.proxy.limits.packetQueue, (direction, emission) =>
@@ -231,6 +235,22 @@ export class ProtocolSession {
       else this.audit.handleServerPacket(meta.name, data);
     }
     let emissions: PacketEmission[];
+    let packetData = data;
+    if (this.plugins) {
+      const decision = this.plugins.runPacketHooks({
+        session: this,
+        direction,
+        packet: { name: meta.name, data: packetData },
+        origin: 'network',
+      });
+      if (decision.action === 'drop') {
+        this.metrics?.drop();
+        this.journal?.marker('plugin_drop', { seq, packet: meta.name, direction });
+        return;
+      }
+      if (decision.action === 'replace') packetData = decision.data;
+    }
+    this.metrics?.packet(direction);
     const engine = this.getEngine?.() ?? null;
     if (engine && this.attachedEngine !== engine) {
       this.attachedEngine?.detachSession(this.id);
@@ -253,7 +273,7 @@ export class ProtocolSession {
           name: meta.name,
           state: String(meta.state),
           version: this.config.proxy.minecraft.version,
-          data,
+          data: packetData,
           origin: 'network',
           audit: this.audit
             ? {
@@ -270,6 +290,7 @@ export class ProtocolSession {
             : undefined,
         });
         if (result.dropped) {
+          this.metrics?.drop();
           this.journal?.marker('rule_drop', { seq, packet: meta.name, direction });
           return;
         }
@@ -279,7 +300,7 @@ export class ProtocolSession {
           this.closeTimer = setTimeout(() => this.close(close.reason), close.delayMs);
         }
       } else {
-        emissions = [{ name: meta.name, data, dueAt: Date.now(), origin: 'network', fromSeq: seq }];
+        emissions = [{ name: meta.name, data: packetData, dueAt: Date.now(), origin: 'network', fromSeq: seq }];
       }
       this.scheduler.enqueue(direction, emissions);
     } catch (error) {
@@ -299,6 +320,7 @@ export class ProtocolSession {
         this.downstream.write(emission.name, emission.data);
         if (emission.name === 'kick_disconnect') this.downstreamKickForwarded = true;
       }
+      this.metrics?.forward();
       this.hooks.onForward?.(this, emission, target);
       this.journal?.forward({
         direction: target,

@@ -42,3 +42,9 @@ export type { WindowState, PendingClick, GhostItem, AuditReport, NormalizedClick
 export { buildReplayPlan, assertReplayVersion } from './replay/plan.js';
 export { replayC2S, replayS2C } from './replay/replay.js';
 export type { ReplayReport, ReplayOptions } from './replay/replay.js';
+export { createProxy } from './factory.js';
+export type { CreateProxyOptions, ProxyHandle } from './factory.js';
+export { PluginManager } from './plugins/manager.js';
+export { loadPlugins } from './plugins/loader.js';
+export type { ProxyPlugin, PluginAPI, PacketHook, PacketDecision } from './plugins/types.js';
+export { MetricsServer } from './metrics/http.js';

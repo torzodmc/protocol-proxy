@@ -10,26 +10,34 @@ import { RuleEngine } from '../rules/engine.js';
 import { loadRuleFiles } from '../rules/load.js';
 import { RulesWatcher } from '../rules/watcher.js';
 import type { Rule } from '../rules/schema.js';
+import type { PluginManager } from '../plugins/manager.js';
+import { MetricsRegistry, type MetricsSnapshot } from '../core/metrics.js';
+import { MetricsServer } from '../metrics/http.js';
 
 export interface ProtocolProxyOptions {
   config: ProxyConfig;
   logger: Logger;
   sessionHooks?: SessionHooks | undefined;
+  plugins?: PluginManager | undefined;
 }
 
 export class ProtocolProxy {
   private readonly config: ProxyConfig;
   private readonly logger: Logger;
   private readonly sessionHooks: SessionHooks | undefined;
+  private readonly plugins: PluginManager | undefined;
   private server: Server | null = null;
   private readonly sessions = new Map<ServerClient, ProtocolSession>();
   private engine: RuleEngine | null = null;
   private rulesWatcher: RulesWatcher | null = null;
+  private readonly metrics = new MetricsRegistry();
+  private metricsServer: MetricsServer | null = null;
 
   constructor(options: ProtocolProxyOptions) {
     this.config = options.config;
     this.logger = options.logger.child({ component: 'protocol' });
     this.sessionHooks = options.sessionHooks;
+    this.plugins = options.plugins;
   }
 
   async start(): Promise<AddressInfo> {
@@ -78,7 +86,26 @@ export class ProtocolProxy {
       });
       this.rulesWatcher.start();
     }
+
+    if (this.config.metrics.enabled) {
+      this.metricsServer = new MetricsServer({
+        host: this.config.metrics.host,
+        port: this.config.metrics.port,
+        path: this.config.metrics.path,
+        registry: this.metrics,
+        logger: this.logger,
+      });
+      await this.metricsServer.start();
+    }
     return address;
+  }
+
+  metricsSnapshot(): MetricsSnapshot {
+    return this.metrics.snapshot();
+  }
+
+  metricsAddress(): AddressInfo | null {
+    return this.metricsServer?.address() ?? null;
   }
 
   reloadRules(): void {
@@ -109,6 +136,8 @@ export class ProtocolProxy {
   }
 
   async stop(): Promise<void> {
+    await this.metricsServer?.stop();
+    this.metricsServer = null;
     this.rulesWatcher?.close();
     this.rulesWatcher = null;
     const sessions = [...this.sessions.values()];
@@ -138,11 +167,17 @@ export class ProtocolProxy {
         ...this.sessionHooks,
         onClose: (closed, reason) => {
           this.sessions.delete(client);
+          this.metrics.sessionEnded();
+          this.plugins?.sessionEnd(closed, reason);
           this.sessionHooks?.onClose?.(closed, reason);
         },
       },
       () => this.engine,
+      this.plugins,
+      this.metrics,
     );
+    this.metrics.sessionStarted();
+    this.plugins?.sessionStart(session);
     this.sessions.set(client, session);
     this.logger.debug({ username: client.username }, 'downstream login');
 

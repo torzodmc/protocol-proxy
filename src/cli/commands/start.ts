@@ -1,6 +1,7 @@
 import { createLogger } from '../../core/logger.js';
 import { loadConfig } from '../../config/load.js';
 import { createTransparentProxy } from '../../transport/transparent-proxy.js';
+import { createProxy } from '../../factory.js';
 import { parseEndpoint, printJson } from '../ui.js';
 
 export interface StartCommandOptions {
@@ -95,10 +96,15 @@ export async function runStart(options: StartCommandOptions): Promise<void> {
     return;
   }
 
-  if (options.json) {
-    printJson({ status: 'configured', config: summary });
-  } else {
-    logger.info(summary, 'configuration loaded');
-    logger.warn('protocol-aware runtime is not implemented yet (next implementation phase)');
-  }
+  const proxy = await createProxy({ config, logger });
+  const address = await proxy.start();
+  if (options.json) printJson({ status: 'listening', mode: config.proxy.mode, address, config: summary });
+  else logger.info({ address, mode: config.proxy.mode }, 'protocol proxy ready');
+
+  const shutdown = async (): Promise<void> => {
+    await proxy.stop();
+    process.exit(0);
+  };
+  process.once('SIGINT', shutdown);
+  process.once('SIGTERM', shutdown);
 }
