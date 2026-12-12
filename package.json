@@ -33,6 +33,8 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
+    "test:e2e:paper": "vitest run --config vitest.e2e.config.ts",
+    "paper:test": "node scripts/paper-test.mjs --accept-eula",
     "lint": "eslint .",
     "format": "prettier --write .",
     "format:check": "prettier --check .",

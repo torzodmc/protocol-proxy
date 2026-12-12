@@ -103,6 +103,10 @@ export async function replayC2S(options: ReplayOptions & {
   });
   const tracker = createTracker(options.journal, version, options.remutateClicks === true);
   const startedAt = Date.now();
+  const replayErrors: string[] = [];
+  client.on('error', (error) => {
+    replayErrors.push(error.message);
+  });
   let sent = 0;
   let failed = 0;
   const warnings = [...options.plan.warnings];
@@ -136,7 +140,7 @@ export async function replayC2S(options: ReplayOptions & {
     skipped: options.plan.skipped,
     failed,
     durationMs: Date.now() - startedAt,
-    warnings,
+    warnings: [...warnings, ...replayErrors],
   };
 }
 
