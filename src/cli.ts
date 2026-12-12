@@ -7,6 +7,7 @@ import { runStart } from './cli/commands/start.js';
 import { runVersions } from './cli/commands/versions.js';
 import { runInit } from './cli/commands/init.js';
 import { runDoctor } from './cli/commands/doctor.js';
+import { runJournalInspect } from './cli/commands/journal.js';
 
 export function createProgram(): Command {
   const program = new Command();
@@ -56,6 +57,15 @@ export function createProgram(): Command {
     .option('-c, --config <file>', 'config file to validate')
     .option('--json', 'machine-readable output')
     .action(runDoctor);
+
+  const journal = program.command('journal').description('Inspect recorded journals');
+  journal
+    .command('inspect <file>')
+    .description('Summarize or dump a journal')
+    .option('--summary', 'print summary (default)')
+    .option('--timeline', 'print all records')
+    .option('--json', 'machine-readable output')
+    .action(runJournalInspect);
 
   return program;
 }

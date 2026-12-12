@@ -1,0 +1,237 @@
+import mc, { type Client, type ServerClient } from 'minecraft-protocol';
+import type { Logger } from 'pino';
+import { ErrorCode, ProxyError, errorMessage } from '../core/errors.js';
+import { newId } from '../core/ids.js';
+import { createMonotonicClock, type MonotonicClock } from '../core/time.js';
+import type { ProxyConfig, Direction } from '../config/schema.js';
+import { FILTERED_C2S, FILTERED_S2C, type PacketEmission, type PacketMeta } from './packets.js';
+import { PacketScheduler } from './scheduler.js';
+import type { JournalWriter } from '../journal/writer.js';
+
+export type SessionState =
+  | 'downstream_login'
+  | 'upstream_connecting'
+  | 'playing'
+  | 'reconfiguring'
+  | 'closing'
+  | 'closed';
+
+export interface SessionHooks {
+  onInbound?: ((session: ProtocolSession, packet: {
+    seq: number;
+    direction: Direction;
+    meta: PacketMeta;
+    data: unknown;
+  }) => void) | undefined;
+  onForward?: ((session: ProtocolSession, emission: PacketEmission, direction: Direction) => void) | undefined;
+  onClose?: ((session: ProtocolSession, reason: string) => void) | undefined;
+}
+
+type ClientWithInternalEnd = Client & { _end?: (reason?: string) => void };
+
+export class ProtocolSession {
+  readonly id = newId();
+  readonly clock: MonotonicClock = createMonotonicClock();
+  state: SessionState = 'downstream_login';
+  upstream: Client | null = null;
+
+  private readonly logger: Logger;
+  private readonly scheduler: PacketScheduler;
+  private readonly c2sBuffer: Array<{ meta: PacketMeta; data: unknown }> = [];
+  private upstreamReady = false;
+  private downstreamKickForwarded = false;
+  private reconfigureQueue: Array<{ name: string; data: unknown }> = [];
+  private sequence = 0;
+  private journal: JournalWriter | null = null;
+  private closePromise: Promise<void> | null = null;
+
+  constructor(
+    readonly downstream: ServerClient,
+    private readonly config: ProxyConfig,
+    logger: Logger,
+    private readonly hooks: SessionHooks = {},
+  ) {
+    this.logger = logger.child({ sessionId: this.id });
+    this.scheduler = new PacketScheduler(config.proxy.limits.packetQueue, (direction, emission) =>
+      this.writeEmission(direction, emission),
+    );
+
+    downstream.on('packet', (data, meta) => this.handleDownstreamPacket(data, meta));
+    downstream.once('end', (reason) => this.close(`downstream: ${reason || 'closed'}`));
+    downstream.once('error', (error) => this.close(`downstream error: ${error.message}`));
+  }
+
+  attachJournal(journal: JournalWriter): void {
+    this.journal = journal;
+    journal.start(() => this.clock.elapsed());
+    journal.marker('downstream_login', { username: this.downstream.username });
+  }
+
+  async waitClosed(): Promise<void> {
+    await this.closePromise;
+  }
+
+  connectUpstream(): void {
+    if (this.state !== 'downstream_login') return;
+    this.state = 'upstream_connecting';
+    this.journal?.marker('upstream_connecting', this.config.proxy.upstream);
+    const upstreamConfig = this.config.proxy.upstream;
+    const auth = this.config.proxy.auth;
+
+    const upstream = mc.createClient({
+      host: upstreamConfig.host,
+      port: upstreamConfig.port,
+      version: this.config.proxy.minecraft.version,
+      username: auth.username,
+      auth: auth.upstream === 'microsoft' ? 'microsoft' : 'offline',
+      profilesFolder: auth.profilesFolder,
+      keepAlive: true,
+      hideErrors: true,
+      onMsaCode: (data) => {
+        this.logger.warn({ verificationUri: data.verification_uri, userCode: data.user_code }, 'Microsoft authentication required');
+      },
+    });
+    this.upstream = upstream;
+
+    upstream.once('playerJoin', () => {
+      if (this.state === 'closed') return;
+      this.upstreamReady = true;
+      this.state = 'playing';
+      this.journal?.marker('upstream_play', {});
+      this.logger.debug('upstream entered play state');
+      for (const packet of this.c2sBuffer.splice(0)) {
+        this.handlePacket('c2s', packet.meta, packet.data);
+      }
+    });
+    upstream.on('packet', (data, meta) => this.handleUpstreamPacket(data, meta));
+    upstream.once('end', (reason) => this.close(`upstream: ${reason || 'closed'}`));
+    upstream.once('error', (error) => this.close(`upstream error: ${error.message}`));
+  }
+
+  close(reason: string): void {
+    if (this.state === 'closed') return;
+    this.state = 'closing';
+    this.scheduler.close();
+    this.c2sBuffer.length = 0;
+    this.reconfigureQueue = [];
+
+    const upstream = this.upstream as ClientWithInternalEnd | null;
+    if (upstream && !upstream.ended) upstream.end(reason);
+
+    const downstream = this.downstream as ServerClient & { _end?: (reason?: string) => void };
+    if (!downstream.ended) {
+      if (this.downstreamKickForwarded && downstream._end) downstream._end(reason);
+      else downstream.end(reason);
+    }
+
+    this.state = 'closed';
+    this.logger.debug({ reason }, 'protocol session closed');
+    this.closePromise = (async () => {
+      await this.journal?.close(reason, { packets: this.sequence });
+      this.hooks.onClose?.(this, reason);
+    })();
+  }
+
+  private handleDownstreamPacket(data: unknown, meta: PacketMeta): void {
+    if (this.state === 'closed') return;
+
+    if (this.state === 'reconfiguring') {
+      if (meta.name === 'configuration_acknowledged') {
+        this.downstream.state = mc.states.CONFIGURATION;
+        for (const packet of this.reconfigureQueue.splice(0)) {
+          this.downstream.write(packet.name, packet.data);
+        }
+        return;
+      }
+      if (meta.name === 'finish_configuration') {
+        this.downstream.state = mc.states.PLAY;
+        this.state = 'playing';
+        return;
+      }
+    }
+
+    if (FILTERED_C2S.has(meta.name) || meta.state !== mc.states.PLAY) return;
+    if (!this.upstreamReady) {
+      if (this.c2sBuffer.length >= this.config.proxy.limits.packetQueue) {
+        this.close('c2s_buffer_overflow');
+        return;
+      }
+      this.c2sBuffer.push({ meta, data });
+      return;
+    }
+    this.handlePacket('c2s', meta, data);
+  }
+
+  private handleUpstreamPacket(data: unknown, meta: PacketMeta): void {
+    if (this.state === 'closed') return;
+
+    if (meta.name === 'start_configuration') {
+      this.state = 'reconfiguring';
+      this.reconfigureQueue = [];
+      this.downstream.write(meta.name, data);
+      return;
+    }
+
+    if (this.state === 'reconfiguring') {
+      if (meta.state === mc.states.CONFIGURATION) {
+        this.reconfigureQueue.push({ name: meta.name, data });
+      }
+      return;
+    }
+
+    if (FILTERED_S2C.has(meta.name) || meta.state !== mc.states.PLAY) return;
+    if (meta.name === 'transfer') {
+      this.logger.warn('upstream transfer is unsupported; closing session');
+      this.close('upstream transfer is unsupported by protocol-proxy');
+      return;
+    }
+    this.handlePacket('s2c', meta, data);
+  }
+
+  private handlePacket(direction: Direction, meta: PacketMeta, data: unknown): void {
+    const seq = ++this.sequence;
+    this.hooks.onInbound?.(this, { seq, direction, meta, data });
+    this.journal?.packet({ seq, direction, state: String(meta.state), name: meta.name, data });
+    const emission: PacketEmission = {
+      name: meta.name,
+      data,
+      dueAt: Date.now(),
+      origin: 'network',
+    };
+    try {
+      this.scheduler.enqueue(direction, [emission]);
+    } catch (error) {
+      this.close(errorMessage(error));
+    }
+  }
+
+  private writeEmission(direction: Direction, emission: PacketEmission): void {
+    if (this.state === 'closed') return;
+    try {
+      if (direction === 'c2s') {
+        if (!this.upstream || this.upstream.ended) return;
+        this.upstream.write(emission.name, emission.data);
+      } else {
+        if (this.downstream.ended) return;
+        this.downstream.write(emission.name, emission.data);
+        if (emission.name === 'kick_disconnect') this.downstreamKickForwarded = true;
+      }
+      this.hooks.onForward?.(this, emission, direction);
+      this.journal?.forward({
+        direction,
+        name: emission.name,
+        data: emission.data,
+        fromSeq: emission.fromSeq,
+        copyIndex: emission.copyIndex,
+        origin: emission.origin,
+        ruleTrace: emission.ruleTrace,
+      });
+    } catch (error) {
+      throw new ProxyError(ErrorCode.PacketEncode, `Failed to forward ${emission.name}`, {
+        cause: error,
+        sessionId: this.id,
+        details: { direction, packet: emission.name },
+      });
+    }
+  }
+}

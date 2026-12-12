@@ -1,0 +1,139 @@
+import mc, { type Server, type ServerClient } from 'minecraft-protocol';
+import type { AddressInfo } from 'node:net';
+import type { Logger } from 'pino';
+import type { ProxyConfig } from '../config/schema.js';
+import { errorMessage } from '../core/errors.js';
+import { ProtocolSession, type SessionHooks } from './session.js';
+import { JournalWriter } from '../journal/writer.js';
+import { getVersionInfo } from '../protocol/versions.js';
+
+export interface ProtocolProxyOptions {
+  config: ProxyConfig;
+  logger: Logger;
+  sessionHooks?: SessionHooks | undefined;
+}
+
+export class ProtocolProxy {
+  private readonly config: ProxyConfig;
+  private readonly logger: Logger;
+  private readonly sessionHooks: SessionHooks | undefined;
+  private server: Server | null = null;
+  private readonly sessions = new Map<ServerClient, ProtocolSession>();
+
+  constructor(options: ProtocolProxyOptions) {
+    this.config = options.config;
+    this.logger = options.logger.child({ component: 'protocol' });
+    this.sessionHooks = options.sessionHooks;
+  }
+
+  async start(): Promise<AddressInfo> {
+    if (this.server) throw new Error('Protocol proxy already started');
+    const listen = this.config.proxy.listen;
+    const server = mc.createServer({
+      version: this.config.proxy.minecraft.version,
+      host: listen.host,
+      port: listen.port,
+      motd: listen.motd,
+      maxPlayers: listen.maxPlayers,
+      'online-mode': listen.onlineMode,
+      keepAlive: true,
+      hideErrors: true,
+      errorHandler: (client, error) => {
+        this.logger.warn({ err: error }, 'downstream client error');
+        client.end(errorMessage(error));
+      },
+    });
+    this.server = server;
+
+    server.on('login', (client) => this.handleLogin(client));
+    server.on('playerJoin', (client) => {
+      this.sessions.get(client)?.connectUpstream();
+    });
+    server.on('error', (error) => this.logger.error({ err: error }, 'protocol listener error'));
+
+    await new Promise<void>((resolve, reject) => {
+      server.once('listening', resolve);
+      server.once('error', reject);
+    });
+
+    const address = this.address();
+    if (!address) throw new Error('Protocol listener did not expose an address');
+    this.logger.info({ address }, 'protocol proxy listening');
+    return address;
+  }
+
+  address(): AddressInfo | null {
+    const socketServer = (this.server as unknown as { socketServer?: { address?: () => AddressInfo | string | null } } | null)
+      ?.socketServer;
+    const address = socketServer?.address?.();
+    return address && typeof address !== 'string' ? address : null;
+  }
+
+  get sessionCount(): number {
+    return this.sessions.size;
+  }
+
+  async stop(): Promise<void> {
+    const sessions = [...this.sessions.values()];
+    for (const session of sessions) session.close('proxy_shutdown');
+    await Promise.all(sessions.map((session) => session.waitClosed()));
+    this.sessions.clear();
+    const server = this.server;
+    this.server = null;
+    if (!server) return;
+
+    await new Promise<void>((resolve) => {
+      const socketServer = (server as unknown as { socketServer: { close: (callback: () => void) => void } }).socketServer;
+      socketServer.close(() => resolve());
+    });
+  }
+
+  private handleLogin(client: ServerClient): void {
+    if (this.sessions.size >= this.config.proxy.limits.maxSessions) {
+      client.end('protocol-proxy: maximum sessions reached');
+      return;
+    }
+    const session = new ProtocolSession(client, this.config, this.logger, {
+      ...this.sessionHooks,
+      onClose: (closed, reason) => {
+        this.sessions.delete(client);
+        this.sessionHooks?.onClose?.(closed, reason);
+      },
+    });
+    this.sessions.set(client, session);
+    this.logger.debug({ username: client.username }, 'downstream login');
+
+    if (this.config.journal.enabled) {
+      try {
+        const version = getVersionInfo(this.config.proxy.minecraft.version);
+        session.attachJournal(
+          new JournalWriter({
+            config: this.config.journal,
+            sessionId: session.id,
+            minecraftVersion: version.version,
+            protocolVersion: version.protocolVersion,
+            downstream: {
+              username: client.username,
+              uuid: client.uuid,
+              remote: `${client.socket.remoteAddress ?? 'unknown'}:${client.socket.remotePort ?? 0}`,
+              onlineMode: this.config.proxy.listen.onlineMode,
+            },
+            upstream: {
+              ...this.config.proxy.upstream,
+              username: this.config.proxy.auth.username,
+              auth: this.config.proxy.auth.upstream,
+            },
+            labels: this.config.labels,
+            logger: this.logger,
+          }),
+        );
+      } catch (error) {
+        this.logger.error({ err: error }, 'failed to start session journal');
+      }
+    }
+  }
+}
+
+export function createProtocolProxy(options: ProtocolProxyOptions): ProtocolProxy {
+  return new ProtocolProxy(options);
+}
