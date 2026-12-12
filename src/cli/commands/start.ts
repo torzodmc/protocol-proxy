@@ -1,5 +1,6 @@
 import { createLogger } from '../../core/logger.js';
 import { loadConfig } from '../../config/load.js';
+import { createTransparentProxy } from '../../transport/transparent-proxy.js';
 import { parseEndpoint, printJson } from '../ui.js';
 
 export interface StartCommandOptions {
@@ -68,10 +69,36 @@ export async function runStart(options: StartCommandOptions): Promise<void> {
     journal: config.journal.enabled ? config.journal.dir : false,
   };
 
+  if (config.proxy.mode === 'transparent') {
+    const proxy = createTransparentProxy({
+      listen: config.proxy.listen,
+      upstream: config.proxy.upstream,
+      direction: config.transparent.direction,
+      maxSessions: config.proxy.limits.maxSessions,
+      shaper: {
+        latencyMs: config.transparent.latencyMs,
+        jitterMs: config.transparent.jitterMs,
+        bandwidthKbps: config.transparent.bandwidthKbps,
+      },
+      logger,
+    });
+    const address = await proxy.start();
+    if (options.json) printJson({ status: 'listening', mode: 'transparent', address, config: summary });
+    else logger.info({ address }, 'transparent proxy ready');
+
+    const shutdown = async (): Promise<void> => {
+      await proxy.stop();
+      process.exit(0);
+    };
+    process.once('SIGINT', shutdown);
+    process.once('SIGTERM', shutdown);
+    return;
+  }
+
   if (options.json) {
     printJson({ status: 'configured', config: summary });
   } else {
     logger.info(summary, 'configuration loaded');
-    logger.warn('proxy runtime is not implemented yet (Phase 0 scaffold)');
+    logger.warn('protocol-aware runtime is not implemented yet (next implementation phase)');
   }
 }
