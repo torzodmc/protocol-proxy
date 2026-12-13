@@ -45,16 +45,42 @@ function withCount(item: ItemStack, count: number): ItemStack {
   return { ...source, count };
 }
 
+/**
+ * True when the item carries any component patch. The wire shape differs by
+ * source (counts, arrays, or decoded objects), so check all of them: an empty
+ * `components: []` is a plain item, but a populated patch cannot be represented
+ * by the empty hash arrays this version emits.
+ */
+function hasComponentPatch(item: ItemStack): boolean {
+  if (isEmptyItem(item)) return false;
+  const source = item as Record<string, unknown>;
+  if (Number(source.addedComponentCount ?? 0) > 0) return true;
+  if (Number(source.removedComponentCount ?? 0) > 0) return true;
+  for (const key of ['components', 'removeComponents'] as const) {
+    const value = source[key];
+    if (Array.isArray(value) && value.length > 0) return true;
+    if (typeof value === 'string' && value.length > 0) return true;
+    if (
+      value !== null &&
+      typeof value === 'object' &&
+      !Array.isArray(value) &&
+      Object.keys(value).length > 0
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function toHashedSlot(item: ItemStack): ItemStack {
   if (isEmptyItem(item)) return null;
-  const source = item as Record<string, unknown>;
   const itemId = itemIdOf(item);
   const count = countOf(item);
-  if ('addedComponentCount' in source) {
-    const added = Number(source.addedComponentCount ?? 0);
-    if (added > 0) {
-      throw new ProxyError(ErrorCode.MutatorInvalid, 'Component hashing is unavailable for this item');
-    }
+  if (hasComponentPatch(item)) {
+    throw new ProxyError(
+      ErrorCode.MutatorInvalid,
+      `Component hashing is unavailable for item ${String(itemId)}; refusing to send empty component hashes`,
+    );
   }
   return {
     itemId,

@@ -45,6 +45,33 @@ describe('WindowMutator', () => {
     audit.dispose();
   });
 
+  it('refuses to predict component-bearing items as empty hashes', () => {
+    const audit = new WindowAudit({ version: '1.21.11' });
+    const items: Array<Record<string, unknown>> = Array.from({ length: 46 }, () => ({
+      itemCount: 0,
+    }));
+    items[36] = {
+      itemId: 1,
+      itemCount: 1,
+      addedComponentCount: 0,
+      removedComponentCount: 0,
+      components: [{ type: 'minecraft:custom_name', data: { text: 'Named stone' } }],
+      removeComponents: [],
+    };
+    audit.handleServerPacket('window_items', {
+      windowId: 0,
+      stateId: 4,
+      items,
+      carriedItem: { itemCount: 0 },
+    });
+    const mutator = new WindowMutator({ version: '1.21.11', audit });
+
+    expect(() => mutator.buildClick({ slot: 36, button: 0, mode: 0 })).toThrow(
+      /Component hashing is unavailable/,
+    );
+    audit.dispose();
+  });
+
   it('rejects unsupported simulation modes', () => {
     const { audit, mutator } = setup();
     expect(mutator.validate({ slot: 36, mode: 1 }).valid).toBe(false);

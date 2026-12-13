@@ -122,6 +122,8 @@ See `docs/auth-and-limits.md` for the full explanation.
 
 The default and tested version is **1.21.11 (protocol 774)**. `minecraft-data` supplies schemas for many older versions, and the version adapter detects their click/transaction shape, but older-version behavior is not part of the automated acceptance gate yet.
 
+**Exact click prediction is proven through 1.21.4.** From 1.21.5 on, click slots are `HashedSlot` values with CRC32C component hashes. This package does not implement that hasher: component-bearing items are refused instead of being sent with empty hash arrays, and plain items still work.
+
 Latest Paper 26.3 requires Java 25 and is not yet supported by `minecraft-data`; 26.1 is experimental.
 
 ## Testing

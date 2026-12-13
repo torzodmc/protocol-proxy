@@ -37,9 +37,10 @@ function engine(rules: Rule[]): RuleEngine {
 
 describe('RuleEngine', () => {
   it('delays packets', () => {
+    const before = Date.now();
     const result = engine([rule('delay', [{ type: 'delay', ms: 120 }])]).apply(context());
     expect(result.emissions).toHaveLength(1);
-    expect(result.emissions[0]!.dueAt).toBeGreaterThanOrEqual(Date.now() + 110);
+    expect(result.emissions[0]!.dueAt).toBeGreaterThanOrEqual(before + 110);
   });
 
   it('drops packets', () => {
