@@ -37,6 +37,16 @@ Chat text, profile signatures/textures, and token-like fields are redacted by de
 
 Rotation is controlled by `journal.rotate.bytes`, `minutes`, and `maxFiles`. Every part has its own header/footer. A partial final line after a crash is ignored with a warning.
 
+## Canonical suite/1
+
+`toSuiteJournal()` converts this format into `suite.session/1`, `suite.packet/1`,
+`suite.marker/1`, and `suite.footer/1`. Observed `packet` records stay observed;
+`forward` records become effective packets and keep their source sequence.
+Values map `$buffer` to `$b64`, while `$undefined` is omitted from objects and
+becomes null in arrays. Decoded payloads are decoded again by the transport, so
+they are never marked byte-replayable. `fromSuiteJournal()` builds a
+replay-ready journal from canonical records.
+
 ## Inspect and replay
 
 ```sh

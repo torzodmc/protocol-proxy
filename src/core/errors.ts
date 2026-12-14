@@ -10,6 +10,7 @@ export const ErrorCode = {
   PacketEncode: 'PP_PACKET_ENCODE',
   QueueOverflow: 'PP_QUEUE_OVERFLOW',
   JournalIo: 'PP_JOURNAL_IO',
+  ContractInvalid: 'PP_CONTRACT_INVALID',
   ReplayInvalid: 'PP_REPLAY_INVALID',
   PluginLoad: 'PP_PLUGIN_LOAD',
   AuditState: 'PP_AUDIT_STATE',
@@ -63,6 +64,7 @@ export function exitCodeForError(error: unknown): number {
   switch (error.code) {
     case ErrorCode.ConfigInvalid:
     case ErrorCode.RuleInvalid:
+    case ErrorCode.ContractInvalid:
     case ErrorCode.ReplayInvalid:
       return 2;
     case ErrorCode.VersionUnsupported:

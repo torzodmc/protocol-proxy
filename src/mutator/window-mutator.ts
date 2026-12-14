@@ -90,6 +90,11 @@ function toHashedSlot(item: ItemStack): ItemStack {
   };
 }
 
+/**
+ * @deprecated Legacy click builder, retained for existing rules and
+ * `--remutate-clicks`. The suite path builds clicks in `packet-mutator`; this
+ * class is not used by canonical journal export or suite replay.
+ */
 export class WindowMutator {
   private readonly audit: WindowAudit;
   private nextActionId = 1;

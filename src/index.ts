@@ -26,6 +26,37 @@ export { JournalWriter } from './journal/writer.js';
 export { readJournal } from './journal/reader.js';
 export { inspectJournal } from './journal/inspect.js';
 export { encodeJournalValue, decodeJournalValue } from './journal/codec.js';
+export {
+  FOOTER_CONTRACT,
+  MARKER_CONTRACT,
+  PACKET_CONTRACT,
+  SESSION_CONTRACT,
+  fromSuiteHeader,
+  fromSuiteJournal,
+  fromSuitePacket,
+  fromSuiteRecord,
+  isSuitePacketRecord,
+  toCanonicalJson,
+  toJournalValue,
+  toSuiteHeader,
+  toSuiteJournal,
+  toSuiteRecord,
+} from './journal/contract.js';
+export type {
+  JsonValue,
+  SuiteDirection,
+  SuiteFooterRecord,
+  SuiteJournal,
+  SuiteMarkerKind,
+  SuiteMarkerRecord,
+  SuiteOrigin,
+  SuitePacketRecord,
+  SuiteProtocolState,
+  SuiteRecord,
+  SuiteRecordContext,
+  SuiteSessionHeader,
+  SuiteStream,
+} from './journal/contract.js';
 export { JOURNAL_SCHEMA, JOURNAL_SCHEMA_VERSION } from './journal/schema.js';
 export { RuleEngine } from './rules/engine.js';
 export type { EnginePacketContext, EngineResult } from './rules/engine.js';

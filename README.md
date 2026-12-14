@@ -71,7 +71,29 @@ node dist/cli.js replay journals/<file>.mcjournal.jsonl \
   --listen 127.0.0.1:25567 --direction s2c --no-timing
 ```
 
-Replay uses the recorded effective stream (`forward` records), not a second application of the current rules. Use `--remutate-clicks` to rebuild clicks through the window mutator.
+Replay uses the recorded effective stream (`forward` records), not a second application of the current rules. Use `--remutate-clicks` to rebuild clicks through the legacy window mutator.
+
+## Canonical suite/1 interop
+
+Journals convert to the shared `suite/1` schema without a cross-package dependency:
+
+```ts
+import { fromSuiteJournal, readJournal, toSuiteJournal } from '@torzodmc/protocol-proxy';
+
+const contents = readJournal('journals/session.mcjournal.jsonl');
+const suite = toSuiteJournal(contents);   // suite.session/1 + suite.packet/1 + suite.marker/1
+const replayable = fromSuiteJournal(suite); // same shape as readJournal()
+```
+
+Observed `packet` records become `stream: "observed"`; `forward` records become
+`stream: "effective"` and keep `sourceSeq`. Payloads are decoded, so
+`replayable` is always `false`: the proxy re-encodes them instead of replaying
+bytes. Redacted fields are listed in `redacted`. `fromSuiteJournal()` rebuilds a
+replay-ready journal, skipping synthetic records rather than guessing a source.
+
+The proxy's own `WindowMutator` is **legacy**. It exists for old rules and
+`--remutate-clicks`; it is not part of the suite path. New actions are built by
+`packet-mutator` as click intents and the proxy only transports them.
 
 ## Transparent mode
 
